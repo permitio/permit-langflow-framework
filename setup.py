@@ -8,7 +8,7 @@ setup(
         "requests>=2.32.3",
         "python-jwt==4.1.0",
         "permit>=2.7.2,<3.0.0",
-        "langflow==1.1.4.post1",
+        "langflow==1.10.3",
         "cryptography>=42.0.5",
     ],
     author="Permit.io",
