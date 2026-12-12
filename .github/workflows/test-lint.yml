@@ -83,6 +83,9 @@ jobs:
       fail-fast: false
       matrix:
         python: ['3.11', '3.12', '3.13', '3.14']
+    env:
+      # Overrides .python-version for every uv command in the job.
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,9 +97,7 @@ jobs:
           version: 0.13.13
           enable-cache: false
       - name: Install the locked dependencies
-        run: uv sync --frozen --python "$PYTHON_VERSION"
-        env:
-          PYTHON_VERSION: ${{ matrix.python }}
+        run: uv sync --frozen
       - name: Run pytest
         run: uv run --frozen --no-sync pytest
 
