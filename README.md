@@ -141,8 +141,7 @@ SDK mocked, and load the components folder the way Langflow does.
 
 ## Release
 
-Bump `version` in `pyproject.toml`, merge, then publish a GitHub release tagged `v<version>`.
-The release workflow builds with uv and publishes to PyPI with trusted publishing.
+See [Releasing](CONTRIBUTING.md#releasing) in CONTRIBUTING.md.
 
 ## License
 

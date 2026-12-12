@@ -7,13 +7,119 @@ on:
 
 permissions: {}
 
+# A second release waits rather than cancelling the first, which could stop mid-upload. GitHub
+# keeps one waiting run per group, so a third release cancels the waiting one, which must then be
+# re-run: publish one release at a time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash --noprofile --norc -euo pipefail {0}
 
 jobs:
+  # A release tag can name any commit, and a release from a branch would ship code main never
+  # reviewed. This fails unless the tagged commit is on main. A release runs this file as it is at
+  # the tagged commit, so the job stops only releases from commits whose copy has it; the pypi
+  # environment's rules and the release-tag ruleset stop the others (CONTRIBUTING.md, "Releasing").
+  main-check:
+    name: Tagged commit is on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The full ref name: git reads origin/main as a tag of that name first, and the checkout
+      # fetches every tag.
+      - name: Check that the tagged commit is on main
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error title=Release not from main::The release tag names $GITHUB_SHA, which is not on main. Tag a commit on main."
+            exit 1
+          fi
+          echo "$GITHUB_SHA is on main."
+
+  # Every job of test-lint.yml on the tagged commit: the audit of every locked package, lint,
+  # types, the tests on each supported Python and on the lowest dependencies, and the wheel build.
+  # zizmor asks for the self-repository syntax ($/...) instead of ./, which actionlint (v1.7.12)
+  # rejects.
+  test:
+    name: Test and Lint
+    uses: ./.github/workflows/test-lint.yml # zizmor: ignore[self-repository]
+    # A called workflow's jobs get no more than the caller grants.
+    permissions:
+      contents: read
+
+  # build -> scan -> publish are separate jobs joined by `needs:`, so publish never runs unless
+  # the scan passed, and the build waits for the main check and the tests.
   build:
     name: Build the distributions
+    needs: [main-check, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # This uv builds the published files, so it is pinned by version and by the checksum
+          # of uv-x86_64-unknown-linux-gnu.tar.gz, from the uv release's .sha256 asset. Bump both by hand; [build-system]'s uv_build bound must
+          # allow the version.
+          version: 0.13.13
+          checksum: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
+          # No cache on a job whose output is published: a poisoned cache entry would flow
+          # straight into the release.
+          enable-cache: false
+      # The tag must be vX.Y.Z, optionally with a PEP 440 suffix such as rc1 or .post1, and name
+      # the version in pyproject.toml, so a tag on a commit that does not declare it fails before
+      # anything is built: PyPI accepts each version once. A whole-string bash match, not grep:
+      # grep is line-oriented, so a multi-line tag would pass on the strength of its first line.
+      - name: Check the tag matches the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+[a-z0-9.]*)$ ]]; then
+            echo "::error title=Invalid release tag::'$TAG' is not v followed by a PEP 440 version."
+            exit 1
+          fi
+          tag_version="${BASH_REMATCH[1]}"
+          version="$(uv version --short)"
+          if [[ "$tag_version" != "$version" ]]; then
+            echo "::error title=Tag does not match version::Release tag $TAG does not match pyproject.toml version $version"
+            exit 1
+          fi
+      # --no-sources: build as a consumer's resolver sees it.
+      - name: Build the sdist and the wheel
+        run: uv build --no-sources
+      # test-lint.yml's build job runs the same check on pull requests.
+      - name: Check the wheel and sdist contents
+        run: uv run --no-project python .github/scripts/check_dist_contents.py dist
+      - name: Upload the distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The runtime dependencies only, the ones `pip install permit-langflow` brings: a dev-tool
+  # advisory never reaches a user. The test job above has already audited every locked package.
+  # NEVER add continue-on-error here: that is how a release gate stops gating.
+  scan:
+    name: Runtime dependency audit
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -27,42 +133,41 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.13
+          checksum: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
           enable-cache: false
-      # The release tag (v0.2.0 or 0.2.0) must name the version in pyproject.toml.
-      - name: Check the tag matches the package version
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="$(uv version --short)"
-          if [ "${TAG#v}" != "$version" ]; then
-            echo "::error::Release tag $TAG does not match pyproject.toml version $version"
-            exit 1
-          fi
-      - name: Build the sdist and the wheel
-        run: uv build
-      - name: Upload the distributions
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist
-          path: dist/
-          if-no-files-found: error
-          retention-days: 7
+      - name: Audit the locked runtime dependencies
+        run: .github/scripts/audit-locked-deps.sh --no-default-groups
 
   publish:
     name: Publish to PyPI
-    needs: build
+    needs: [scan]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # PyPI trusted publishing: this job holds no PyPI token. PyPI accepts its upload because this
+    # repository, this workflow file and the pypi environment are registered as a trusted
+    # publisher of permit-langflow on pypi.org. Renaming any of the three stops releases until
+    # that registration is changed to match. PyPI does not check which branch or tag the job ran
+    # from, so a branch that edits this file to run on push could upload too. Nothing in this file
+    # can stop that. The pypi environment's settings do: it deploys only from tags matching
+    # v[0-9]*, after a required reviewer approves, and admins cannot bypass it (CONTRIBUTING.md,
+    # "Releasing").
     environment:
       name: pypi
       url: https://pypi.org/project/permit-langflow
     permissions:
       id-token: write # trusted publishing
     steps:
+      # NODE_OPTIONS: the unzip library download-artifact v8.0.2 bundles still calls the
+      # deprecated Buffer() constructor, so every download prints DEP0005
+      # (actions/download-artifact#484). This hides DEP0005 alone; drop it once a release stops
+      # printing the warning.
       - name: Download the distributions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        env:
+          NODE_OPTIONS: --disable-warning=DEP0005
         with:
           name: dist
           path: dist/
+      # No password: with no token given, the action authenticates by OIDC.
       - name: Publish package distributions to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

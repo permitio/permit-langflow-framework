@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # pypi-release.yml runs every job here on the tagged commit before it builds.
+  workflow_call:
 
 concurrency:
   # A new push to a PR cancels that PR's superseded run. Pushes to main get a
@@ -33,21 +35,11 @@ jobs:
         with:
           version: 0.13.13
           enable-cache: false
-      # Installs only pip-audit (the `audit` group), then audits every locked package by hash.
-      # The four orjson advisories have no fixed release: 3.13.0, the latest orjson, is affected,
-      # and lfx requires orjson, so it cannot be left out. Remove the --ignore-vuln lines once
-      # an orjson release fixes them.
+      # Installs only pip-audit, then audits every locked package, the dev tools included, by
+      # hash. The script holds the advisories it ignores; pypi-release.yml runs it on the
+      # runtime dependencies alone.
       - name: Audit the lockfile before installing the package's dependencies
-        run: |
-          uv sync --frozen --only-group audit
-          uv export --frozen --all-groups --format requirements-txt --no-emit-project \
-            --output-file "$RUNNER_TEMP/requirements.txt"
-          uv run --frozen --no-sync pip-audit --strict --disable-pip --require-hashes \
-            --progress-spinner off --requirement "$RUNNER_TEMP/requirements.txt" \
-            --ignore-vuln PYSEC-2026-4403 \
-            --ignore-vuln PYSEC-2026-4404 \
-            --ignore-vuln PYSEC-2026-4405 \
-            --ignore-vuln PYSEC-2026-4406
+        run: .github/scripts/audit-locked-deps.sh --all-groups
 
   lint:
     name: Lint, format and types
@@ -136,7 +128,10 @@ jobs:
           version: 0.13.13
           enable-cache: false
       - name: Build the sdist and the wheel
-        run: uv build
+        run: uv build --no-sources
+      # The release's build job runs the same check on the files it publishes.
+      - name: Check the wheel and sdist contents
+        run: uv run --no-project python .github/scripts/check_dist_contents.py dist
       - name: Install the wheel in a clean venv and import it
         working-directory: ${{ runner.temp }}
         env:
