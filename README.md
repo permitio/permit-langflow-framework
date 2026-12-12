@@ -9,8 +9,11 @@
 | Data Protection   | Keeps the resource IDs the user may do an action on                                       | `permit.bulk_check()`, or `permit.get_user_permissions()` |
 
 Docs: [Secure a Langflow app with Permit.io](https://docs.permit.io/ai-security/integrations/langflow).
-For a full example with flows, a policy and Docker Compose, see
-[permitio/examples/ai-langflow](https://github.com/permitio/examples/tree/main/ai-langflow).
+For the flight-booking example, with flows, a policy and Docker Compose, that installs this
+package, see
+[permitio/examples/ai-langflow-tutorial](https://github.com/permitio/examples/tree/main/ai-langflow-tutorial).
+For a RAG demo, see
+[permitio/examples/ai-langflow-rag-demo](https://github.com/permitio/examples/tree/main/ai-langflow-rag-demo).
 
 ## Install
 

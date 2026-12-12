@@ -46,7 +46,7 @@ Homepage = "https://github.com/permitio/permit-langflow-framework"
 Repository = "https://github.com/permitio/permit-langflow-framework"
 Source = "https://github.com/permitio/permit-langflow-framework"
 Documentation = "https://docs.permit.io/ai-security/integrations/langflow"
-Example = "https://github.com/permitio/examples/tree/main/ai-langflow"
+Example = "https://github.com/permitio/examples/tree/main/ai-langflow-tutorial"
 
 [dependency-groups]
 # CI's audit jobs install only this group, then audit the lock file or the dependency floors
