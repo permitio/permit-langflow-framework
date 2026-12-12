@@ -1,0 +1,115 @@
+[project]
+name = "permit-langflow"
+version = "0.2.0"
+description = "Permit.io access control components for Langflow: JWT Validator, Permissions Check and Data Protection"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Permit.io", email = "help@permit.io" }]
+requires-python = ">=3.11"
+keywords = ["langflow", "permit", "authorization", "access-control", "jwt"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+# Lower bounds only: the components run inside the user's Langflow, which pins its own versions.
+# lfx and pyjwt: the first releases without a published advisory against them. permit: 3.0.0
+# warns on import. CI tests these bounds with `--resolution lowest-direct`.
+dependencies = [
+    "lfx>=1.10.3",
+    "permit>=3.0.1",
+    "pyjwt[crypto]>=2.15.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/permitio/permit-langflow-framework"
+Repository = "https://github.com/permitio/permit-langflow-framework"
+Source = "https://github.com/permitio/permit-langflow-framework"
+Documentation = "https://docs.permit.io/ai-security/integrations/langflow"
+Example = "https://github.com/permitio/examples/tree/main/ai-langflow"
+
+[dependency-groups]
+# CI's audit job installs only this group, then audits the whole lock file.
+audit = ["pip-audit==2.10.1"]
+dev = [
+    { include-group = "audit" },
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "ruff==0.17.6",
+    "ty==1.1.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Only releases that have been public for a week: a compromised release is usually caught sooner.
+exclude-newer = "7 days"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "PT", "RET", "C4", "PTH", "TID",
+    "ANN", "D", "Q",
+]
+ignore = [
+    "D100", "D104", "D105", "D107",
+    "D203", "D213",
+]
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"
+multiline-quotes = "double"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: assert is how pytest checks, the fixtures need no docstrings, and the keys are fake.
+"tests/**" = ["S101", "S105", "S106", "D", "ANN"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.rules]
+possibly-unresolved-reference = "error"
+redundant-cast = "error"
+unused-ignore-comment = "error"
+
+# Langflow's Message takes `text` through a model validator, which ty does not see.
+[[tool.ty.overrides]]
+include = ["src/permit_langflow/components/**"]
+
+[tool.ty.overrides.rules]
+pydantic-discarded-extra-argument = "ignore"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+filterwarnings = [
+    "error",
+    # Raised while Langflow's own dependencies import, not by this package's code.
+    "ignore::DeprecationWarning:langchain_classic.*",
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+    "ignore::pydantic.warnings.PydanticDeprecatedSince20",
+    "ignore::pydantic.warnings.PydanticDeprecatedSince212",
+]
