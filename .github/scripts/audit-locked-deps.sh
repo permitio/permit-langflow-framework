@@ -14,13 +14,13 @@ requirements="$(mktemp)"
 trap 'rm -f "$requirements"' EXIT
 
 # Installs only pip-audit, before anything it audits is installed.
-uv sync --frozen --only-group audit
-uv export --quiet --frozen "$@" --format requirements-txt --no-emit-project \
+uv sync --locked --only-group audit
+uv export --quiet --locked "$@" --format requirements-txt --no-emit-project \
   --output-file "$requirements"
 # The four orjson advisories have no fixed release: 3.13.0, the latest orjson, is affected, and
 # lfx requires orjson, so it cannot be left out. Remove the --ignore-vuln lines once an orjson
 # release fixes them.
-uv run --frozen --no-sync pip-audit --strict --disable-pip --require-hashes \
+uv run --locked --no-sync pip-audit --strict --disable-pip --require-hashes \
   --progress-spinner off --requirement "$requirements" \
   --ignore-vuln PYSEC-2026-4403 \
   --ignore-vuln PYSEC-2026-4404 \

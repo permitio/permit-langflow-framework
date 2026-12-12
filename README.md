@@ -125,16 +125,7 @@ components from this repository instead, 0.2.0 changes:
 
 ## Development
 
-Needs [uv](https://docs.astral.sh/uv/) and [prek](https://github.com/j178/prek).
-
-```
-uv sync
-prek install
-uv run ruff format --check .
-uv run ruff check .
-uv run ty check
-uv run pytest
-```
+See [Development](CONTRIBUTING.md#development) in CONTRIBUTING.md for setup, linting and tests.
 
 The tests run each component against a real JWKS server and real RS256 tokens, with the Permit
 SDK mocked, and load the components folder the way Langflow does.

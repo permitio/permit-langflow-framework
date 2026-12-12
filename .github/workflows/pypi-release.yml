@@ -46,8 +46,10 @@ jobs:
           fi
           echo "$GITHUB_SHA is on main."
 
-  # Every job of test-lint.yml on the tagged commit: the audit of every locked package, lint,
-  # types, the tests on each supported Python and on the lowest dependencies, and the wheel build.
+  # Every job of test-lint.yml on the tagged commit: the audit of every locked package, the prek
+  # hooks (lint, format, types), the tests on each supported Python, the compatibility tests on
+  # the lowest and the latest dependencies, the wheel build, the secret scan, workflow hardening
+  # and the CI check that gates on them.
   # zizmor asks for the self-repository syntax ($/...) instead of ./, which actionlint (v1.7.12)
   # rejects.
   test:
@@ -75,8 +77,9 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # This uv builds the published files, so it is pinned by version and by the checksum
-          # of uv-x86_64-unknown-linux-gnu.tar.gz, from the uv release's .sha256 asset. Bump both by hand; [build-system]'s uv_build bound must
-          # allow the version.
+          # of uv-x86_64-unknown-linux-gnu.tar.gz, from the uv release's .sha256 asset. Bump both
+          # by hand, with the dev group's `uv` pin; [build-system]'s uv_build bound must allow
+          # the version.
           version: 0.13.13
           checksum: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
           # No cache on a job whose output is published: a poisoned cache entry would flow

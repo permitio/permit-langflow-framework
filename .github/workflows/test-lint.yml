@@ -1,15 +1,19 @@
 name: Test and Lint
 
 on:
+  # Every PR, whatever its base. No path filter: GitHub leaves a required check that never runs
+  # pending, which blocks the PR.
+  pull_request:
   push:
     branches: [main]
-  pull_request:
-  # pypi-release.yml runs every job here on the tagged commit before it builds.
+  # pypi-release.yml runs every job here on the tagged commit before it builds. There
+  # github.event_name is `release`: the jobs that serve a pull request (dependency review) and
+  # the advisory coverage report skip, and CI lets them.
   workflow_call:
 
 concurrency:
-  # A new push to a PR cancels that PR's superseded run. Pushes to main get a
-  # group per commit, so no merge's run is cancelled or replaced while queued.
+  # A new push to a PR cancels that PR's superseded run. Pushes to main get a group per commit,
+  # so no merge's run is cancelled or replaced while queued.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -20,6 +24,9 @@ defaults:
   run:
     shell: bash --noprofile --norc -euo pipefail {0}
 
+# Every setup-uv step installs the uv pinned in pyproject.toml's dev group, as uv.lock locks it
+# (version-file), and none caches: this workflow runs inside the release, and a poisoned cache
+# entry must not reach it.
 jobs:
   audit:
     name: Locked dependency audit
@@ -30,10 +37,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup uv
+      - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: 0.13.13
+          version-file: uv.lock
           enable-cache: false
       # Installs only pip-audit, then audits every locked package, the dev tools included, by
       # hash. The script holds the advisories it ignores; pypi-release.yml runs it on the
@@ -41,8 +48,13 @@ jobs:
       - name: Audit the lockfile before installing the package's dependencies
         run: .github/scripts/audit-locked-deps.sh --all-groups
 
-  lint:
-    name: Lint, format and types
+  # Every hook in .pre-commit-config.yaml on every file: ruff check and format, ty, typos,
+  # uv lock --check, the pre-commit-hooks file checks, actionlint, zizmor (offline), shellcheck
+  # and shfmt. prek itself needs only the locked dev group; the ruff, ty and typos hooks run
+  # through `uv run --locked`, which syncs .venv to the project and its dependencies first, so
+  # ty checks against the real ones.
+  pre-commit:
+    name: prek (lint, format and types)
     needs: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -51,21 +63,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup uv
+      - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: 0.13.13
+          version-file: uv.lock
+          python-version: '3.14'
           enable-cache: false
-      - name: Check that uv.lock matches pyproject.toml
-        run: uv lock --check
-      - name: Install the locked dependencies
-        run: uv sync --frozen
-      - name: Run ruff and ty
-        run: |
-          uv run --frozen --no-sync ruff format --check .
-          uv run --frozen --no-sync ruff check .
-          uv run --frozen --no-sync ty check
+      - name: Run prek
+        run: uv run --locked --only-dev prek run --all-files --show-diff-on-failure --color=always
 
+  # The locked dependencies on each supported Python, under coverage.
   test:
     name: Tests (Python ${{ matrix.python }})
     needs: audit
@@ -75,42 +82,90 @@ jobs:
       fail-fast: false
       matrix:
         python: ['3.11', '3.12', '3.13', '3.14']
-    env:
-      # Overrides .python-version for every uv command in the job.
-      UV_PYTHON: ${{ matrix.python }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup uv
+      # python-version sets UV_PYTHON, so every uv command below runs on that interpreter.
+      - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: 0.13.13
+          version-file: uv.lock
+          python-version: ${{ matrix.python }}
           enable-cache: false
       - name: Install the locked dependencies
-        run: uv sync --frozen
-      - name: Run pytest
-        run: uv run --frozen --no-sync pytest
+        run: uv sync --locked
+      - name: Run pytest under coverage
+        run: uv run --locked --no-sync coverage run -m pytest -q
+      # Each artifact holds a directory named after it, so the report job's merged download
+      # keeps one directory per artifact. coverage_data, not .coverage ([tool.coverage.run]).
+      - name: Collect the coverage data
+        env:
+          ARTIFACT: coverage-data-py${{ matrix.python }}
+        run: |
+          mkdir -p "coverage-artifacts/$ARTIFACT"
+          mv coverage_data.* "coverage-artifacts/$ARTIFACT/"
+      - name: Upload the coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-data-py${{ matrix.python }}
+          path: coverage-artifacts/
+          if-no-files-found: error
+          retention-days: 7
 
-  lowest:
-    name: Tests (lowest supported dependencies)
+  # The ranges in pyproject.toml, not uv.lock, because the ranges are what a consumer's
+  # installer sees. floor: every direct dependency at the lowest version pyproject.toml allows
+  # (--resolution lowest-direct). latest: what a fresh install gets today. --no-sources and
+  # --exclude-newer false resolve as a consumer does: the published metadata ignores
+  # [tool.uv.sources], and the publish-age cooldown in [tool.uv] applies only to uv.lock.
+  compatibility:
+    name: Compatibility (Python ${{ matrix.python }}, ${{ matrix.deps }})
     needs: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
+        deps: [floor, latest]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup uv
+      # activate-environment creates .venv on the leg's Python and puts it on PATH, so
+      # `uv pip` installs into it and `python` runs from it.
+      - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: 0.13.13
+          version-file: uv.lock
+          python-version: ${{ matrix.python }}
+          activate-environment: true
           enable-cache: false
-      # The lower bounds in pyproject.toml's dependencies: lfx, permit and pyjwt at their minimum.
-      - name: Run pytest against the lowest direct dependency versions
-        run: uv run --isolated --resolution lowest-direct --python 3.11 pytest
+      - name: Install the dependencies
+        env:
+          DEPS: ${{ matrix.deps }}
+        run: |
+          resolve=(--no-sources --exclude-newer false)
+          case "$DEPS" in
+            floor)
+              uv pip compile --quiet "${resolve[@]}" --python "$(command -v python)" \
+                --resolution lowest-direct pyproject.toml -o "$RUNNER_TEMP/floor.txt"
+              uv pip install "${resolve[@]}" . --group dev -c "$RUNNER_TEMP/floor.txt"
+              ;;
+            latest)
+              uv pip install "${resolve[@]}" . --group dev
+              ;;
+            *)
+              echo "::error title=Unknown dependency set::$DEPS"
+              exit 1
+              ;;
+          esac
+      - name: Show the installed packages
+        run: uv pip list
+      - name: Run pytest
+        run: python -m pytest -q
 
   build:
     name: Build and install the wheel
@@ -122,10 +177,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup uv
+      - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: 0.13.13
+          version-file: uv.lock
           enable-cache: false
       - name: Build the sdist and the wheel
         run: uv build --no-sources
@@ -137,7 +192,171 @@ jobs:
         env:
           DIST: ${{ github.workspace }}/dist
         run: |
-          uv venv --python 3.13 clean-venv
+          uv venv --python 3.14 clean-venv
           VIRTUAL_ENV=clean-venv uv pip install "$DIST"/*.whl
           clean-venv/bin/python -c 'import permit_langflow; print(permit_langflow.__all__)'
           clean-venv/bin/python -m permit_langflow
+
+  # The package's line coverage, combined from the test jobs, in the job summary. It never
+  # blocks a PR, so CI does not need it.
+  coverage-report:
+    name: Coverage report
+    needs: test
+    # !cancelled(), not always(): a cancelled run has no report worth a runner.
+    if: ${{ !cancelled() && github.event_name != 'release' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
+          python-version: '3.14'
+          enable-cache: false
+      # The coverage group alone: the version uv.lock pins, which wrote the data.
+      - name: Install coverage
+        run: uv sync --locked --only-group coverage
+      # NODE_OPTIONS: the unzip library download-artifact v8.0.2 bundles still calls the
+      # deprecated Buffer() constructor (actions/download-artifact#484).
+      - name: Download the coverage data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        env:
+          NODE_OPTIONS: --disable-warning=DEP0005
+        with:
+          pattern: coverage-data-*
+          path: coverage-artifacts
+          merge-multiple: true
+      - name: Write the coverage summary
+        run: |
+          uv run --locked --only-group coverage coverage combine coverage-artifacts/*/
+          uv run --locked --only-group coverage coverage report
+          {
+            echo '## Line coverage'
+            echo
+            uv run --locked --only-group coverage coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The dependencies a pull request adds or changes, against GitHub's advisory database, which
+  # the audit of the lock file as a whole cannot tell apart from the ones already there. No PR
+  # comment: that would need pull-requests: write, which the release does not grant the jobs it
+  # calls.
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
+  # gitleaks on the commits a pull request adds; elsewhere, the history of the commit. The rules
+  # are in .gitleaks.toml. security.yml scans the whole history weekly.
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Dependabot does not update this pin. To move it, take the version and the linux_x64
+      # archive's line of gitleaks_<version>_checksums.txt from the gitleaks release, here and in
+      # security.yml.
+      - name: Install verified gitleaks binary
+        run: |
+          gitleaks_url=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1
+          curl --fail --silent --show-error --location --max-time 60 \
+            "$gitleaks_url/gitleaks_8.30.1_linux_x64.tar.gz" \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz"
+          printf '%s  %s\n' \
+            '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' \
+            "$RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan the pull request's commits for secrets
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose \
+            --log-opts="$BASE_SHA..$HEAD_SHA" .
+      - name: Scan every commit for secrets
+        if: github.event_name != 'pull_request'
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --verbose --log-opts=HEAD .'
+
+  # A CVE gate that runs in a workflow an attacker can rewrite is not a gate. The prek job runs
+  # zizmor offline; this runs its online audits too.
+  workflow-hardening:
+    name: Workflow hardening
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No inputs: the repository has no action.yml, so the runner builds its Dockerfile and
+      # runs actionlint with no arguments. actionlint exits 1 on any finding.
+      - name: actionlint
+        uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # Findings go to the job log and the exit code; code scanning needs Advanced Security.
+          advanced-security: false
+          persona: regular
+          # The action defaults to the newest zizmor, so a zizmor release could fail every PR.
+          # Move it with the action's pin (Dependabot updates the action, not this), to a
+          # release at least 7 days old.
+          version: '1.33.1'
+
+  # The one check to require. It runs whatever happened to the jobs it needs, since GitHub
+  # counts a skipped required check as passing, and fails unless each of them succeeded. The
+  # exception: dependency review runs on pull requests only, so elsewhere its job is skipped and
+  # that passes. coverage-report is advisory and not needed. Renaming this job leaves a required
+  # check that never reports.
+  ci:
+    name: CI
+    if: always()
+    needs:
+      - audit
+      - build
+      - compatibility
+      - dependency-review
+      - pre-commit
+      - secrets
+      - test
+      - workflow-hardening
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the needed jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          failed=$(jq -r --arg event "$EVENT" 'to_entries[]
+            | select(.value.result != "success")
+            | select(.key != "dependency-review" or $event == "pull_request"
+                or .value.result != "skipped")
+            | "\(.key): \(.value.result)"' <<<"$NEEDS")
+          if [[ -n $failed ]]; then
+            echo "::error title=CI::These jobs did not succeed: ${failed//$'\n'/, }"
+            exit 1
+          fi
+          echo "Every needed job succeeded."

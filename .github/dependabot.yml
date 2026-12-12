@@ -1,29 +1,90 @@
 version: 2
 updates:
-  # Keeps the SHA-pinned actions in .github/workflows current.
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      github-actions:
-        patterns:
-          - '*'
-  # Updates uv.lock (and the dev pins in pyproject.toml).
+  # Python dependencies: pyproject.toml ([project].dependencies and the dependency groups) plus
+  # uv.lock, which Dependabot re-locks in the same PR. The runtime dependencies are open `>=`
+  # ranges, which Dependabot leaves as they are when they already allow the new version; it
+  # moves uv.lock and the exact `==` pins of the dev group.
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    # Left at `auto`, Dependabot may classify this published package as a library and default
+    # to `widen`, which only relaxes upper bounds. `increase` moves the exact `==` pins.
+    versioning-strategy: increase
+    # Wait 7 days before proposing a release, 14 for a major: a brand-new version is the window
+    # in which a compromised or yanked package is most likely to still be live. Security updates
+    # are exempt from this cooldown, but the `uv lock` Dependabot runs still applies
+    # exclude-newer = "7 days" from pyproject.toml, so a fix younger than that is locked by hand
+    # with an exclude-newer-package entry.
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      # Listed first, since a dependency joins the first group it matches. A new lint rule or
+      # type-check error, or a prek release that changes how the hooks run, must not hold up
+      # the other updates, so these get a PR of their own.
+      lint-tools:
+        patterns: [ruff, ty, typos, prek]
+      # The runtime dependencies in [project].dependencies; add a new one here. A major update
+      # still gets a PR of its own.
+      runtime:
+        patterns: [lfx, permit, pyjwt]
+        update-types: [minor, patch]
+      minor-and-patch:
+        update-types: [minor, patch]
+      # Security updates, which the groups above do not take, in one pull request.
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+    ignore:
+      # uv_build, the build backend in [build-system], is updated by hand together with the uv
+      # version and checksum pypi-release.yml's build job pins. That uv builds releases with its
+      # own built-in backend only while the uv_build bound allows its version; a Dependabot PR
+      # that raised the bound past it would make release builds download uv_build from PyPI
+      # instead, around the checksum-verified binary, and nothing would fail.
+      - dependency-name: uv_build
+    commit-message:
+      prefix: deps
+      prefix-development: deps-dev
+
+  # Hook revisions in .pre-commit-config.yaml. Dependabot follows the `# frozen: vX` comment on
+  # SHA-pinned revs and rewrites the SHA and the comment together. `repo: local` hooks (ruff,
+  # ty, typos, uv-lock) are skipped: they come from uv.lock, which the uv entry above maintains.
+  # Only `default-days` cooldown is supported for this ecosystem.
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
     groups:
-      runtime-dependencies:
-        dependency-type: production
-        patterns:
-          - '*'
-      development-dependencies:
-        dependency-type: development
-        patterns:
-          - '*'
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+    commit-message:
+      prefix: deps
+
+  # The SHA-pinned actions in .github/workflows. cooldown.semver-major-days is not supported for
+  # github-actions.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+    commit-message:
+      prefix: deps
