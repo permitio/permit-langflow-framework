@@ -1,3 +1,9 @@
+[build-system]
+# Must allow the uv version pypi-release.yml's build job pins, so releases build with that uv's
+# built-in backend. Bumped by hand with it; Dependabot ignores uv_build (.github/dependabot.yml).
+requires = ["uv_build>=0.13.13,<0.14"]
+build-backend = "uv_build"
+
 [project]
 name = "permit-langflow"
 version = "0.2.0"
@@ -36,58 +42,154 @@ Documentation = "https://docs.permit.io/ai-security/integrations/langflow"
 Example = "https://github.com/permitio/examples/tree/main/ai-langflow"
 
 [dependency-groups]
-# CI's audit job installs only this group, then audits the whole lock file.
+# CI's audit job installs only this group, then audits the lock file and the dependency floors
+# (.github/scripts/audit-locked-deps.sh).
 audit = ["pip-audit==2.10.1"]
+# Exact pins, so every developer and CI job resolve the same versions; Dependabot raises them.
+# These pins are the only place the ruff, ty and typos versions are set: their hooks in
+# .pre-commit-config.yaml are `repo: local` and run the copies `uv run --locked` installs from
+# uv.lock, so a Dependabot bump of a pin moves the hook with it.
 dev = [
     { include-group = "audit" },
+    # test-lint.yml's test jobs run pytest under it ([tool.coverage] below). Pinned in the
+    # coverage group too, at the same version, so the report job reads the data with the
+    # coverage that wrote it.
+    "coverage==7.18.0",
+    "prek==0.6.0",
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "ruff==0.17.6",
     "ty==1.1.0",
+    "typos==1.53.0",
+    # The uv version CI runs: every setup-uv step reads it from uv.lock (version-file), except
+    # pypi-release.yml's, which pin their own version and checksum. Dependabot bumps it like any
+    # other pin. The uv-lock hook runs the uv on PATH, which under `uv run` (as in CI) is this
+    # one. Run this version locally so uv.lock comes out the same.
+    "uv==0.13.13",
 ]
-
-[build-system]
-requires = ["uv_build>=0.13.13,<0.14"]
-build-backend = "uv_build"
+# test-lint.yml's coverage report job combines the test jobs' data with this group alone.
+coverage = ["coverage==7.18.0"]
 
 [tool.uv]
-# Only releases that have been public for a week: a compromised release is usually caught sooner.
+# The oldest uv that may run here, not the version CI runs: that is the `uv` pin in the dev
+# group above. A floor rather than an exact pin, because Dependabot runs `uv lock` with its own
+# bundled uv. 0.13.4 is the first uv whose bundled CA store leaves out the emSign root whose
+# intermediate CA keys were compromised (GHSA-hq85-5cpj-mr62).
+required-version = ">=0.13.4"
+# Publish-age cooldown for `uv lock`, matching Dependabot's 7-day cooldown: a release is most
+# likely to be a compromised upload in its first days. A security fix younger than that is
+# locked with an exclude-newer-package entry here.
 exclude-newer = "7 days"
+
+[tool.pytest]
+asyncio_mode = "auto"
+# An async fixture runs in an event loop of its own scope. pytest-asyncio 1.5.0 warns while
+# this is unset, which fails every run under filterwarnings = error.
+asyncio_default_fixture_loop_scope = "fixture-scope"
+testpaths = ["tests"]
+# strict_config, strict_markers, strict_xfail and strict_parametrization_ids.
+strict = true
+# Any warning fails the test that raised it, except these, which Langflow's own dependencies
+# raise while they import, not this package's code.
+filterwarnings = [
+    "error",
+    "ignore::DeprecationWarning:langchain_classic.*",
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+    # langsmith's pytest plugin, on Python 3.14.
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning",
+    "ignore::pydantic.warnings.PydanticDeprecatedSince20",
+    "ignore::pydantic.warnings.PydanticDeprecatedSince212",
+]
+
+# test-lint.yml's test jobs run pytest under `coverage run`, and its coverage report job
+# combines their data into the job summary.
+[tool.coverage.run]
+# The package alone: the tests are left out, and a module no test imports counts as uncovered.
+source = ["permit_langflow"]
+# Paths relative to the repository root, so data written on one runner reports on another.
+relative_files = true
+# One data file per process, with a unique suffix, so the jobs' artifacts never overwrite each
+# other's data.
+parallel = true
+# Not .coverage: actions/upload-artifact leaves hidden files out.
+data_file = "coverage_data"
+
+[tool.coverage.report]
+precision = 1
+show_missing = true
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+# prek passes file names explicitly, which bypasses exclusions unless this is set.
+force-exclude = true
+
+[tool.ruff.format]
+docstring-code-format = true
 
 [tool.ruff.lint]
-select = [
-    "E", "W", "F", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "PT", "RET", "C4", "PTH", "TID",
-    "ANN", "D", "Q",
-]
+select = ["ALL"]
 ignore = [
-    "D100", "D104", "D105", "D107",
-    "D203", "D213",
+    # Conflicts with `ruff format` (listed as such in the ruff formatter docs).
+    "COM812",
+    # Per-file license headers: the MIT LICENSE file at the root and the package metadata
+    # already carry the license.
+    "CPY001",
+    # Long messages at the raise site. The alternative is a new exception subclass per message.
+    "TRY003",
+    # Module and package docstrings: users reach the components through Langflow and the
+    # `permit_langflow` package, which has one.
+    "D100",
+    "D104",
+    # Magic-method docstrings restate the protocol.
+    "D105",
+    # Google style documents constructor arguments in the class docstring.
+    "D107",
+    # The limit is on *positional* parameters, enforced by PLR0917 (max 5). PLR0913 counts
+    # keyword-only parameters too, which is the very shape PLR0917 steers towards.
+    "PLR0913",
 ]
 
-[tool.ruff.lint.flake8-quotes]
-inline-quotes = "single"
-multiline-quotes = "double"
+[tool.ruff.lint.flake8-annotations]
+# `*args: Any` / `**kwargs: Any` are pass-throughs; Any elsewhere is still flagged (ANN401).
+allow-star-arg-any = true
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
 
 [tool.ruff.lint.per-file-ignores]
-# Tests: assert is how pytest checks, the fixtures need no docstrings, and the keys are fake.
-"tests/**" = ["S101", "S105", "S106", "D", "ANN"]
+"tests/**/*.py" = [
+    "S101",    # assert is how pytest checks things
+    "S105",    # hard-coded fake credentials are test fixtures
+    "S106",    # hard-coded fake credentials are test fixtures
+    "PLR2004", # literal expected values are the point of an assertion
+    "SLF001",  # white-box tests reach into private state on purpose
+    "D1",      # test names document the test; docstrings where they add something
+    "S603",    # subprocesses run the interpreter under test with the test's own arguments
+]
+# A standalone CLI program run by path, not an importable package; printing its result is its
+# interface.
+".github/scripts/*.py" = ["T201", "INP001"]
 
-[tool.ruff.lint.pydocstyle]
-convention = "google"
-
-[tool.ruff.format]
-quote-style = "single"
+[tool.typos.files]
+extend-exclude = ["uv.lock"]
 
 [tool.ty.environment]
 python-version = "3.11"
 
+[tool.ty.src]
+include = ["src", "tests", ".github/scripts"]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.analysis]
+# Only `# ty: ignore[rule]` silences ty, so a `# type: ignore` cannot hide a ty diagnostic.
+respect-type-ignore-comments = false
+
+# Stricter than ty's defaults, which leave these off.
 [tool.ty.rules]
 possibly-unresolved-reference = "error"
 redundant-cast = "error"
@@ -99,19 +201,3 @@ include = ["src/permit_langflow/components/**"]
 
 [tool.ty.overrides.rules]
 pydantic-discarded-extra-argument = "ignore"
-
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests"]
-addopts = "-q --strict-markers"
-filterwarnings = [
-    "error",
-    # Raised while Langflow's own dependencies import, not by this package's code.
-    "ignore::DeprecationWarning:langchain_classic.*",
-    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
-    # langsmith's pytest plugin, on Python 3.14.
-    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning",
-    "ignore::pydantic.warnings.PydanticDeprecatedSince20",
-    "ignore::pydantic.warnings.PydanticDeprecatedSince212",
-]

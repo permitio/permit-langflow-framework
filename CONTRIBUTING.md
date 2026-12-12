@@ -1,6 +1,51 @@
 # Contributing
 
-See [Development](README.md#development) in the README for setup, linting and tests.
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/). The dev tools, prek among them, are exact pins in the
+`dev` dependency group, so `uv sync` installs the versions CI runs.
+
+```
+uv sync                      # .venv with the package and the dev tools, as uv.lock locks them
+uv run prek install          # the hooks in .pre-commit-config.yaml on every commit
+uv run prek run --all-files  # every hook on every file, as CI's prek job runs them
+```
+
+The hooks run ruff (lint and format), ty, typos, `uv lock --check`, gitleaks, actionlint,
+zizmor, shellcheck and shfmt. The ruff, ty and typos hooks run through `uv run --locked`, so
+they use the versions in `uv.lock`. Each tool on its own:
+
+```
+uv run ruff check            # lint: select = ["ALL"] minus the ignores in pyproject.toml
+uv run ruff format           # format
+uv run ty check              # types, warnings included (error-on-warning)
+uv run typos                 # spelling
+uv run pytest                # tests
+uv run coverage run -m pytest && uv run coverage combine && uv run coverage report
+```
+
+Run the uv version pinned in the `dev` group (`uv==...`), so `uv.lock` comes out the same as
+in CI. `uv lock` takes only releases at least 7 days old (`exclude-newer` in `[tool.uv]`).
+
+### CI
+
+`.github/workflows/test-lint.yml` runs on every pull request and push to `main`, and inside
+the release. Its `CI` job fails unless every other job succeeded, so it is the one check to
+require:
+
+- **Locked dependency audit**: pip-audit on every package `uv.lock` pins, by hash
+  (`.github/scripts/audit-locked-deps.sh`, which holds the advisories it ignores).
+- **prek**: every hook on every file.
+- **Tests**: the locked dependencies on Python 3.11 to 3.14, under coverage.
+- **Compatibility**: the ranges in `pyproject.toml` on Python 3.11 to 3.14, once at the lowest
+  versions they allow (`--resolution lowest-direct`) and once at the latest.
+- **Build**: the wheel and sdist contents, and the wheel installed in a clean venv.
+- **Dependency review** (pull requests only), **Secret scan** and **Workflow hardening**
+  (actionlint and zizmor with its online audits).
+
+The **Coverage report** job writes the combined line coverage to the job summary and blocks
+nothing. `.github/workflows/security.yml` runs the dependency audit and a gitleaks scan of the
+whole history every Monday.
 
 ## Releasing
 

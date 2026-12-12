@@ -11,11 +11,11 @@ from permit_langflow.components.permit.data_protection import DataProtectionComp
 from permit_langflow.components.permit.jwt_validator import JWTValidatorComponent
 from permit_langflow.components.permit.permissions_check import PermissionsCheckComponent
 
-COMPONENTS_PATH = Path(__file__).resolve().parent / 'components'
+COMPONENTS_PATH = Path(__file__).resolve().parent / "components"
 
 __all__ = [
-    'COMPONENTS_PATH',
-    'DataProtectionComponent',
-    'JWTValidatorComponent',
-    'PermissionsCheckComponent',
+    "COMPONENTS_PATH",
+    "DataProtectionComponent",
+    "JWTValidatorComponent",
+    "PermissionsCheckComponent",
 ]

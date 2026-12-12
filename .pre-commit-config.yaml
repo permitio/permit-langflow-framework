@@ -1,54 +1,130 @@
-minimum_prek_version: '0.5.5'
+# Run by prek (see CONTRIBUTING.md). `language: system` runs a command from the environment
+# prek was started in.
+#
+# An older prek, such as an old global install, stops with an error here rather than running
+# the hooks differently.
+minimum_prek_version: "0.6.0"
+
+# `prek update` takes only frozen (commit SHA) revisions at least 7 days old.
 update:
   cooldown_days: 7
   freeze: true
+
+# The Python that `language: python` hook environments are built with: the one in
+# .python-version. Without it prek builds them with whichever Python uv picks first, which can
+# be another version or free-threaded.
+default_language_version:
+  python: "3.14"
+
 repos:
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
+  # Pinned to a commit rather than a tag, which can be moved; the `# frozen:` comment names the
+  # release, and Dependabot updates both.
+  #
+  # `language: python` makes prek run that release's hooks, on the Python set in
+  # default_language_version above. Without it, prek runs its own Rust versions of them, which
+  # differ on some inputs: check-yaml accepts unknown tags, check-toml accepts TOML 1.1,
+  # check-json accepts an empty file, and others.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
-      - id: gitleaks
-  - repo: https://github.com/crate-ci/typos
-    rev: 530a344fe896d73d3051f14d9985d10463c95fba # frozen: v1.53.0
+      - id: trailing-whitespace
+        language: python
+      - id: end-of-file-fixer
+        language: python
+      - id: check-added-large-files
+        language: python
+      - id: check-case-conflict
+        language: python
+      - id: check-executables-have-shebangs
+        language: python
+      - id: check-shebang-scripts-are-executable
+        language: python
+      - id: check-json
+        language: python
+      - id: check-toml
+        language: python
+      - id: check-yaml
+        language: python
+      - id: check-merge-conflict
+        language: python
+      - id: mixed-line-ending
+        language: python
+        args: [--fix=lf]
+
+  # ruff, ty and typos run from the project environment, so the versions in uv.lock (the `dev`
+  # dependency group) are the only ones there are, and ty sees the package's real dependencies.
+  # `uv run --locked` first syncs .venv to uv.lock and fails if uv.lock is stale.
+  - repo: local
     hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --fix
+        language: system
+        # pyproject.toml too: ruff validates its [project] table (RUF200).
+        files: (\.pyi?|(^|/)pyproject\.toml)$
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      # No file names: ty checks the [tool.ty.src] set in pyproject.toml as a whole, and it runs
+      # when a Python file, its config or a dependency version changes.
+      - id: ty
+        name: ty
+        entry: uv run --locked ty check
+        language: system
+        files: (\.pyi?|^pyproject\.toml|^uv\.lock)$
+        pass_filenames: false
+        require_serial: true
       - id: typos
-  - repo: https://github.com/rhysd/actionlint
-    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # frozen: v1.7.12
-    hooks:
-      - id: actionlint
-  - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
-    hooks:
-      - id: zizmor
-  # ruff, ty and pytest run from the locked dev group, so they match CI.
+        name: typos
+        entry: uv run --locked typos --force-exclude
+        language: system
+        types: [text]
+        require_serial: true
+
+  # Fails when pyproject.toml and uv.lock disagree; run `uv lock` to fix. It runs the uv on PATH,
+  # which under `uv run` (as in CI) is the dev group's pinned uv. --check never writes.
   - repo: local
     hooks:
       - id: uv-lock
-        name: uv.lock matches pyproject.toml
+        name: uv lock --check
         entry: uv lock --check
         language: system
+        files: ^(uv\.lock|pyproject\.toml|uv\.toml)$
         pass_filenames: false
-        files: ^(pyproject\.toml|uv\.lock)$
-      - id: ruff-format
-        name: ruff format
-        entry: uv run --frozen ruff format --check .
-        language: system
-        pass_filenames: false
-        types: [python]
-      - id: ruff-check
-        name: ruff check
-        entry: uv run --frozen ruff check .
-        language: system
-        pass_filenames: false
-        types: [python]
-      - id: ty
-        name: ty check
-        entry: uv run --frozen ty check
-        language: system
-        pass_filenames: false
-        types_or: [python, toml]
-      - id: pytest
-        name: pytest
-        entry: uv run --frozen pytest
-        language: system
-        pass_filenames: false
-        types_or: [python, toml]
+
+  # Secrets in the staged changes, with the rules in .gitleaks.toml. The hook runs
+  # `gitleaks git --pre-commit --redact --staged`, so `prek run --all-files` with nothing staged
+  # scans nothing; test-lint.yml's secret scan covers the commits.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  # actionlint checks the workflows; zizmor checks the workflows, dependabot.yml and this file.
+  # test-lint.yml's workflow hardening job runs both as well, with zizmor's online audits; the
+  # hook runs zizmor offline, so its result does not depend on a token or the network.
+  # actionlint shellchecks each `run:` block when shellcheck is on PATH.
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
+    hooks:
+      - id: zizmor
+        args: [--no-progress, --offline]
+
+  # Shell scripts: lint with shellcheck, format with shfmt, two-space indent.
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: a6564f5d57444e123433a5c9af733e3975c77229  # frozen: v0.11.0.1-1
+    hooks:
+      - id: shellcheck
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: f610ff2b04f2e83e576ee003a985cff981e338fe  # frozen: v3.15.0-1
+    hooks:
+      - id: shfmt
+        args: [--write, --indent=2]
