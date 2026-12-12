@@ -139,7 +139,13 @@ jobs:
           checksum: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
           enable-cache: false
       - name: Audit the locked runtime dependencies
-        run: .github/scripts/audit-locked-deps.sh --no-default-groups
+        run: .github/scripts/audit-deps.sh --no-default-groups
+      # The lowest versions the published ranges allow, which test-lint.yml's floor audit also
+      # checks: a consumer who has them keeps them.
+      - name: Audit the lowest allowed runtime dependencies on Python 3.11.5
+        run: .github/scripts/audit-deps.sh --floor 3.11.5
+      - name: Audit the lowest allowed runtime dependencies on Python 3.14
+        run: .github/scripts/audit-deps.sh --floor 3.14
 
   publish:
     name: Publish to PyPI

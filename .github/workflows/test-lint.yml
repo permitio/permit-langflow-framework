@@ -46,7 +46,33 @@ jobs:
       # hash. The script holds the advisories it ignores; pypi-release.yml runs it on the
       # runtime dependencies alone.
       - name: Audit the lockfile before installing the package's dependencies
-        run: .github/scripts/audit-locked-deps.sh --all-groups
+        run: .github/scripts/audit-deps.sh --all-groups
+
+  # The runtime dependencies at the lowest versions pyproject.toml allows, on the oldest and the
+  # newest supported Python: what a consumer who already has the floors keeps. Dependabot never
+  # raises a floor, so only this job sees an advisory against one.
+  floor-audit:
+    name: Floor dependency audit (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11.5', '3.14']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
+          enable-cache: false
+      - name: Audit the lowest allowed runtime dependencies
+        env:
+          PYTHON: ${{ matrix.python }}
+        run: .github/scripts/audit-deps.sh --floor "$PYTHON"
 
   # Every hook in .pre-commit-config.yaml on every file: ruff check and format, ty, typos,
   # uv lock --check, the pre-commit-hooks file checks, actionlint, zizmor (offline), shellcheck
@@ -337,6 +363,7 @@ jobs:
       - build
       - compatibility
       - dependency-review
+      - floor-audit
       - pre-commit
       - secrets
       - test

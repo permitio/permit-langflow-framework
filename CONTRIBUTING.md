@@ -34,7 +34,11 @@ the release. Its `CI` job fails unless every other job succeeded, so it is the o
 require:
 
 - **Locked dependency audit**: pip-audit on every package `uv.lock` pins, by hash
-  (`.github/scripts/audit-locked-deps.sh`, which holds the advisories it ignores).
+  (`.github/scripts/audit-deps.sh`, which holds the advisories it ignores).
+- **Floor dependency audit**: the same on the runtime dependencies at the lowest versions
+  `pyproject.toml` allows (`--resolution lowest-direct`), on Python 3.11.5 and 3.14: what a
+  consumer who already has the floors keeps. Dependabot never raises a floor, so when this
+  fails, raise the floor in `pyproject.toml`.
 - **prek**: every hook on every file.
 - **Tests**: the locked dependencies on Python 3.11 to 3.14, under coverage.
 - **Compatibility**: the ranges in `pyproject.toml` on Python 3.11 to 3.14, once at the lowest
@@ -75,8 +79,9 @@ The jobs, each of which runs only if the ones it waits for passed:
    wheel with the uv version and checksum pinned in the workflow, with no cache, and fails if
    either ships anything but `permit_langflow` (`.github/scripts/check_dist_contents.py`, which
    `test-lint.yml` also runs on pull requests).
-4. **Runtime dependency audit** runs `.github/scripts/audit-locked-deps.sh` on the locked
-   runtime dependencies and fails on any advisory the script does not ignore.
+4. **Runtime dependency audit** runs `.github/scripts/audit-deps.sh` on the locked runtime
+   dependencies and on their floors (Python 3.11.5 and 3.14), and fails on any advisory the
+   script does not ignore.
 5. **Publish to PyPI** uploads the two files with PyPI trusted publishing, with no token.
 
 Three settings outside this repository's files protect the upload, because PyPI does not

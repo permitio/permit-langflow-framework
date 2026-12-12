@@ -20,7 +20,7 @@ Install it into the Python environment Langflow runs in:
 pip install permit-langflow
 ```
 
-It needs Python 3.11 or later and Langflow 1.10.3 or later (it imports from `lfx`, Langflow's
+It needs Python 3.11.5 or later and Langflow 1.12.10 or later, except 1.13.0 (it imports from `lfx`, Langflow's
 component library).
 
 ## Load the components in Langflow
@@ -106,6 +106,16 @@ Output **Allowed IDs** (`allowed_ids`): the keys the user may do the action on, 
 With Filter IDs it checks those keys in one `permit.bulk_check()`, which evaluates every kind of
 rule. Without, it lists the instances from `permit.get_user_permissions()`, which only covers what
 the user's roles reach (RBAC and ReBAC): an ABAC policy needs Filter IDs.
+
+## Upgrading from 0.2.0
+
+0.2.1 raises the minimums, so that no allowed install has a known vulnerability:
+
+- Langflow (`lfx`) 1.12.10 or later, except 1.13.0. Older releases cap pillow, filelock and
+  setuptools below their fixed versions.
+- Python 3.11.5 or later. The fixed soupsieve releases need it.
+
+The components themselves are unchanged.
 
 ## Upgrading from 0.1.0
 
