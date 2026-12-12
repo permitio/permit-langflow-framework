@@ -1,97 +1,149 @@
-# Access Control in Langflow
+# permit-langflow
 
-The authentication and authorization components in Langflow are designed to secure your workflows by validating user credentials, checking permissions, and controlling access to resources. These components ensure that only authorized users can perform specific actions on designated resources.
+[Permit.io](https://www.permit.io) access control components for [Langflow](https://www.langflow.org):
 
-They handle critical security tasks like verifying tokens, confirming permissions, and managing access control, ensuring smooth and secure operations within your workflows.
+| Component         | What it does                                                                              | Permit call                                               |
+| ----------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| JWT Validator     | Verifies an RS256 JWT against a JWKS endpoint and outputs its `sub` claim as the user key | none                                                      |
+| Permissions Check | Asks the PDP whether the user may do an action on a resource; Allowed and Denied outputs  | `permit.check()`                                          |
+| Data Protection   | Keeps the resource IDs the user may do an action on                                       | `permit.bulk_check()`, or `permit.get_user_permissions()` |
 
----
+Docs: [Secure a Langflow app with Permit.io](https://docs.permit.io/ai-security/integrations/langflow).
+For a full example with flows, a policy and Docker Compose, see
+[permitio/examples/ai-langflow](https://github.com/permitio/examples/tree/main/ai-langflow).
 
-## **JWT Validator**
+## Install
 
-This component verifies JSON Web Tokens (JWT) using JSON Web Key Sets (JWKs) and extracts the user's identifier. It performs a thorough validation process, including signature checks, expiration date verification, and key validation via the specified JWKs endpoint.
+Install it into the Python environment Langflow runs in:
 
-To optimize performance, the component automatically fetches and caches the JWKs from the provided URL, handling key rotations efficiently and reducing unnecessary HTTP requests. It supports the RS256 algorithm and retrieves the subject claim (`sub`) as the user identifier.
+```
+pip install permit-langflow
+```
 
-### **Inputs**
-| Name       | Display Name | Description                                                                 |
-|------------|--------------|-----------------------------------------------------------------------------|
-| jwt_token  | JWT Token    | The JWT token to validate. Must follow RFC 7519 standards.                  |
+It needs Python 3.11 or later and Langflow 1.10.3 or later (it imports from `lfx`, Langflow's
+component library).
 
-### **Configuration**
-| Name       | Display Name | Description                                                                 |
-|------------|--------------|-----------------------------------------------------------------------------|
-| jwks_url   | JWKs URL     | The URL of the JWKs endpoint (e.g., `https://your-domain/.well-known/jwks.json`). |
+## Load the components in Langflow
 
-### **Outputs**
-| Name       | Display Name | Description                                                                 |
-|------------|--------------|-----------------------------------------------------------------------------|
-| user_id    | User ID      | The extracted user ID from the validated token (`sub` claim).               |
+Langflow loads custom components from the folders on `LANGFLOW_COMPONENTS_PATH`.
+`python -m permit_langflow` prints the package's folder:
 
----
+```
+LANGFLOW_COMPONENTS_PATH="$(python -m permit_langflow)" langflow run
+```
 
-## **Permissions Check**
+Langflow then lists **JWT Validator**, **Permissions Check** and **Data Protection** under
+**permit**. To keep other custom components, add the folder to the list (separated by `:` on
+Linux and macOS).
 
-This component evaluates whether a user has permission to perform a specific action on a resource. It integrates with Permit.io's Policy Decision Point (PDP) to enforce fine-grained access control based on your defined policies.
+To fill the API Key fields from the environment, set `PERMIT_API_KEY` and
+`LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT=PERMIT_API_KEY`: the API Key fields name the Langflow
+global variable `PERMIT_API_KEY` by default. **PDP URL** defaults to `PERMIT_PDP_URL`, or
+`http://localhost:7766`; **JWKS URL** defaults to `PERMIT_JWKS_URL`, or
+`http://localhost:8080/jwks.json`.
 
-It supports context-aware authorization by optionally including tenant information, enabling real-time policy evaluations for multi-tenant environments.
+The policies that use attribute-based (ABAC) rules need a local PDP; the Cloud PDP does not
+evaluate them:
 
-### **Inputs**
-| Name       | Display Name | Description                                                                 |
-|------------|--------------|-----------------------------------------------------------------------------|
-| user       | User         | The user identifier to check permissions for.                              |
-| action     | Action       | The action being performed (e.g., `read`, `write`, `delete`, `create`).     |
-| resource   | Resource     | The resource identifier being acted upon.                                  |
-| tenant     | Tenant       | Optional tenant identifier for multi-tenant scenarios.                     |
+```
+docker run -p 127.0.0.1:7766:7000 --env PDP_API_KEY=<your key> permitio/pdp-v2:0.9.16
+```
 
-### **Configuration**
-| Name       | Display Name | Description                                                                 |
-|------------|--------------|-----------------------------------------------------------------------------|
-| pdp_url    | PDP URL      | The URL of the Policy Decision Point (found in your Permit.io dashboard).   |
-| api_key    | API Key      | Your Permit.io API key for authentication.                                  |
+The classes can also be imported to build flows in code:
 
-### **Outputs**
-| Name       | Display Name | Description                                                                 |
-|------------|--------------|-----------------------------------------------------------------------------|
-| allowed    | Allowed      | A boolean value indicating whether the action is permitted (`true` or `false`). |
+```python
+from permit_langflow import (
+    DataProtectionComponent,
+    JWTValidatorComponent,
+    PermissionsCheckComponent,
+)
+```
 
----
+## The components
 
-## **Data Protection**
+### JWT Validator
 
-This component retrieves and filters the list of resources a user is allowed to access. It can either fetch all permissions for a given resource type or filter a specific set of resource IDs based on the user's permissions.
+| Input     | Display name | Description                                                                |
+| --------- | ------------ | -------------------------------------------------------------------------- |
+| jwt_token | JWT Token    | The JWT to verify. RS256 only; it needs a `kid` header and a `sub` claim.  |
+| jwks_url  | JWKS URL     | The JWKS endpoint, for example `https://<your-idp>/.well-known/jwks.json`. |
 
-The component supports bulk permission checks and uses caching to enhance performance when evaluating multiple resources.
+Output **User ID** (`user_id`): the token's `sub` claim. It verifies the signature with the key
+whose `kid` the token names, and the expiry when the token has one. A token that fails raises a
+`ValueError` that names the reason, and the flow stops.
 
-### **Inputs**
-| Name          | Display Name | Description                                                                 |
-|---------------|--------------|-----------------------------------------------------------------------------|
-| user_id       | User ID      | The user identifier to retrieve permissions for.                           |
-| action        | Action       | The action to filter permissions by (e.g., `read`, `write`).                |
-| resource_type | Resource Type| The type of resource to check permissions for (e.g., `document`, `project`).|
-| filter_ids    | Filter IDs   | Optional list of specific resource IDs to check permissions for.            |
+### Permissions Check
 
-### **Configuration**
-| Name       | Display Name | Description                                                                 |
-|------------|--------------|-----------------------------------------------------------------------------|
-| pdp_url    | PDP URL      | The URL of the Policy Decision Point.                                       |
-| api_key    | API Key      | Your Permit.io API key for authentication.                                  |
+| Input    | Display name | Description                                                  |
+| -------- | ------------ | ------------------------------------------------------------ |
+| user_key | User ID      | The user key, usually from JWT Validator.                    |
+| action   | Action       | The action, for example `search`.                            |
+| resource | Resource     | A resource type (`flight`) or an instance (`flight:fl-100`). |
+| tenant   | Tenant       | Optional tenant key. Empty: the default tenant.              |
+| pdp_url  | PDP URL      | The PDP's URL.                                               |
+| api_key  | API Key      | The environment API key the PDP is connected to.             |
 
-### **Outputs**
-| Name          | Display Name | Description                                                                 |
-|---------------|--------------|-----------------------------------------------------------------------------|
-| allowed_ids   | Allowed IDs  | A list of resource IDs that the user is authorized to access for the specified action. |
+Outputs **Allowed** (`Permission granted for <user> to <action> on <resource>`, empty when denied)
+and **Denied** (`Permission denied for <user> to <action> on <resource>`, empty when allowed).
+Both read one `permit.check()` per run. A PDP that cannot be reached raises an error instead of
+answering as a denial.
 
----
+Permissions Check emits text, not a boolean. To branch on it, connect **Allowed** to an If-Else
+with **Operator** `contains` and **Match Text** `Permission granted`.
 
-## How These Components Work Together
+### Data Protection
 
-These components implement the four security perimeters for LLM applications:
+| Input         | Display name  | Description                                        |
+| ------------- | ------------- | -------------------------------------------------- |
+| user_key      | User ID       | The user key, usually from JWT Validator.          |
+| action        | Action        | The action, for example `read`.                    |
+| resource_type | Resource Type | The resource type, for example `document`.         |
+| filter_ids    | Filter IDs    | Resource keys to check, a list or comma-separated. |
+| pdp_url       | PDP URL       | The PDP's URL.                                     |
+| api_key       | API Key       | The environment API key the PDP is connected to.   |
 
-1. **Prompt Filtering**: Use JWT Validator to authenticate users and filter inputs
-2. **RAG Data Protection**: Use Data Protection to control access to RAG data
-3. **Secure External Access**: Use Permissions Check for API and external service access
-4. **Response Enforcement**: Use Data Protection to filter sensitive information from responses
+Output **Allowed IDs** (`allowed_ids`): the keys the user may do the action on, comma-separated.
+With Filter IDs it checks those keys in one `permit.bulk_check()`, which evaluates every kind of
+rule. Without, it lists the instances from `permit.get_user_permissions()`, which only covers what
+the user's roles reach (RBAC and ReBAC): an ABAC policy needs Filter IDs.
 
-Each component can be used individually or combined to create comprehensive security flows.
+## Upgrading from 0.1.0
 
-When setting up these components, ensure your Permit.io policies are properly configured, and your JWKs endpoint is accessible. The components are designed to handle errors gracefully, providing clear messages for issues such as invalid tokens, network problems, or denied permissions.
+The 0.1.0 wheel on PyPI held no modules, so nothing imported from it. If you copied the
+components from this repository instead, 0.2.0 changes:
+
+- Langflow 1.10.3 or later, Python 3.11 or later, and Permit SDK 3. The components import from
+  `lfx`, not `langflow`.
+- Permissions Check and Data Protection take the user in `user_key` (display name still
+  **User ID**). On a Langflow component, `self.user_id` is the signed-in Langflow user, so the
+  old `user_id` input never reached the PDP.
+- The components' type names are `PermitJWTValidator`, `PermitPermissionsCheck` and
+  `PermitDataProtection`. Flows saved with 0.1.0 need the components put in again.
+- Data Protection outputs a comma-separated string instead of a list.
+- JWT Validator raises `ValueError` for every token it rejects.
+- PDP URL defaults to `PERMIT_PDP_URL` or `http://localhost:7766` instead of the Cloud PDP.
+
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/) and [prek](https://github.com/j178/prek).
+
+```
+uv sync
+prek install
+uv run ruff format --check .
+uv run ruff check .
+uv run ty check
+uv run pytest
+```
+
+The tests run each component against a real JWKS server and real RS256 tokens, with the Permit
+SDK mocked, and load the components folder the way Langflow does.
+
+## Release
+
+Bump `version` in `pyproject.toml`, merge, then publish a GitHub release tagged `v<version>`.
+The release workflow builds with uv and publishes to PyPI with trusted publishing.
+
+## License
+
+MIT

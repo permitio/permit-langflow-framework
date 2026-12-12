@@ -1,33 +1,148 @@
 name: Test and Lint
 
 on:
+  push:
+    branches: [main]
   pull_request:
-    branches:
-      - main
+
+concurrency:
+  # A new push to a PR cancels that PR's superseded run. Pushes to main get a
+  # group per commit, so no merge's run is cancelled or replaced while queued.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
 
 jobs:
-  test-lint:
-    runs-on: ubuntu-latest
-
+  audit:
+    name: Locked dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          enable-cache: false
+      # Installs only pip-audit (the `audit` group), then audits every locked package by hash.
+      # The four orjson advisories have no fixed release: 3.13.0, the latest orjson, is affected,
+      # and lfx requires orjson, so it cannot be left out. Remove the --ignore-vuln lines once
+      # an orjson release fixes them.
+      - name: Audit the lockfile before installing the package's dependencies
+        run: |
+          uv sync --frozen --only-group audit
+          uv export --frozen --all-groups --format requirements-txt --no-emit-project \
+            --output-file "$RUNNER_TEMP/requirements.txt"
+          uv run --frozen --no-sync pip-audit --strict --disable-pip --require-hashes \
+            --progress-spinner off --requirement "$RUNNER_TEMP/requirements.txt" \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
 
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
+  lint:
+    name: Lint, format and types
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          enable-cache: false
+      - name: Check that uv.lock matches pyproject.toml
+        run: uv lock --check
+      - name: Install the locked dependencies
+        run: uv sync --frozen
+      - name: Run ruff and ty
+        run: |
+          uv run --frozen --no-sync ruff format --check .
+          uv run --frozen --no-sync ruff check .
+          uv run --frozen --no-sync ty check
 
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install pytest flake8  
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
+    env:
+      # Overrides .python-version for every uv command in the job.
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          enable-cache: false
+      - name: Install the locked dependencies
+        run: uv sync --frozen
+      - name: Run pytest
+        run: uv run --frozen --no-sync pytest
 
-    - name: Run linting
-      run: |
-        flake8 . --max-line-length=150
+  lowest:
+    name: Tests (lowest supported dependencies)
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          enable-cache: false
+      # The lower bounds in pyproject.toml's dependencies: lfx, permit and pyjwt at their minimum.
+      - name: Run pytest against the lowest direct dependency versions
+        run: uv run --isolated --resolution lowest-direct --python 3.11 pytest
 
-    - name: Run tests
-      run: |
-        pytest
+  build:
+    name: Build and install the wheel
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          enable-cache: false
+      - name: Build the sdist and the wheel
+        run: uv build
+      - name: Install the wheel in a clean venv and import it
+        working-directory: ${{ runner.temp }}
+        env:
+          DIST: ${{ github.workspace }}/dist
+        run: |
+          uv venv --python 3.13 clean-venv
+          VIRTUAL_ENV=clean-venv uv pip install "$DIST"/*.whl
+          clean-venv/bin/python -c 'import permit_langflow; print(permit_langflow.__all__)'
+          clean-venv/bin/python -m permit_langflow

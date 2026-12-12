@@ -1,20 +1,54 @@
+minimum_prek_version: '0.5.5'
+update:
+  cooldown_days: 7
+  freeze: true
 repos:
-  - repo: https://github.com/psf/black
-    rev: 25.1.0
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
     hooks:
-      - id: black
-        language_version: python3
-  - repo: https://github.com/pycqa/flake8
-    rev: 7.1.2
+      - id: gitleaks
+  - repo: https://github.com/crate-ci/typos
+    rev: 530a344fe896d73d3051f14d9985d10463c95fba # frozen: v1.53.0
     hooks:
-      - id: flake8
-        args: [--max-line-length=150]
+      - id: typos
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
+    hooks:
+      - id: zizmor
+  # ruff, ty and pytest run from the locked dev group, so they match CI.
   - repo: local
     hooks:
-      - id: pytest
-        name: Run Pytest
-        entry: pytest
+      - id: uv-lock
+        name: uv.lock matches pyproject.toml
+        entry: uv lock --check
         language: system
-        types: [python]
         pass_filenames: false
-
+        files: ^(pyproject\.toml|uv\.lock)$
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format --check .
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check .
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: ty
+        name: ty check
+        entry: uv run --frozen ty check
+        language: system
+        pass_filenames: false
+        types_or: [python, toml]
+      - id: pytest
+        name: pytest
+        entry: uv run --frozen pytest
+        language: system
+        pass_filenames: false
+        types_or: [python, toml]
