@@ -21,7 +21,7 @@ defaults:
 
 jobs:
   audit:
-    name: Locked dependency audit
+    name: Dependency audit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -35,7 +35,11 @@ jobs:
           version-file: uv.lock
           enable-cache: false
       - name: Audit every locked package
-        run: .github/scripts/audit-locked-deps.sh --all-groups
+        run: .github/scripts/audit-deps.sh --all-groups
+      - name: Audit the lowest allowed runtime dependencies on Python 3.11.5
+        run: .github/scripts/audit-deps.sh --floor 3.11.5
+      - name: Audit the lowest allowed runtime dependencies on Python 3.14
+        run: .github/scripts/audit-deps.sh --floor 3.14
 
   gitleaks:
     name: gitleaks (whole history)

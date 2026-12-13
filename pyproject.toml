@@ -6,13 +6,16 @@ build-backend = "uv_build"
 
 [project]
 name = "permit-langflow"
-version = "0.2.0"
+version = "0.2.1"
 description = "Permit.io access control components for Langflow: JWT Validator, Permissions Check and Data Protection"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Permit.io", email = "help@permit.io" }]
-requires-python = ">=3.11"
+# 3.11.5: the soupsieve releases that fix CVE-2026-126190, CVE-2026-126191 and CVE-2026-126193
+# (4.0 and later; lfx installs soupsieve through beautifulsoup4) require it. On 3.11.0-3.11.4 a
+# consumer could only get soupsieve 2.10.
+requires-python = ">=3.11.5"
 keywords = ["langflow", "permit", "authorization", "access-control", "jwt"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -26,10 +29,14 @@ classifiers = [
     "Typing :: Typed",
 ]
 # Lower bounds only: the components run inside the user's Langflow, which pins its own versions.
-# lfx and pyjwt: the first releases without a published advisory against them. permit: 3.0.0
-# warns on import. CI tests these bounds with `--resolution lowest-direct`.
+# CI tests these bounds with `--resolution lowest-direct`, and audits the tree they install
+# (.github/scripts/audit-deps.sh --floor): raise a floor when that audit fails.
 dependencies = [
-    "lfx>=1.10.3",
+    # 1.12.10: the first release whose own pins allow fixed pillow (13.0), filelock (4.2.1) and
+    # setuptools (84.1). lfx 1.10.3-1.12.8 cap pillow below 13, filelock below 4 and setuptools
+    # below 81 (83 advisories), and 1.12.9 still caps setuptools below a fixed release. 1.13.0
+    # came out before 1.12.10, with the old caps, so it is excluded.
+    "lfx>=1.12.10,!=1.13.0",
     "permit>=3.0.1",
     "pyjwt[crypto]>=2.15.0",
 ]
@@ -39,11 +46,11 @@ Homepage = "https://github.com/permitio/permit-langflow-framework"
 Repository = "https://github.com/permitio/permit-langflow-framework"
 Source = "https://github.com/permitio/permit-langflow-framework"
 Documentation = "https://docs.permit.io/ai-security/integrations/langflow"
-Example = "https://github.com/permitio/examples/tree/main/ai-langflow"
+Example = "https://github.com/permitio/examples/tree/main/ai-langflow-tutorial"
 
 [dependency-groups]
-# CI's audit job installs only this group, then audits the lock file and the dependency floors
-# (.github/scripts/audit-locked-deps.sh).
+# CI's audit jobs install only this group, then audit the lock file or the dependency floors
+# (.github/scripts/audit-deps.sh).
 audit = ["pip-audit==2.10.1"]
 # Exact pins, so every developer and CI job resolve the same versions; Dependabot raises them.
 # These pins are the only place the ruff, ty and typos versions are set: their hooks in
