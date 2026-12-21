@@ -72,7 +72,7 @@ dev = [
     # pypi-release.yml's, which pin their own version and checksum. Dependabot bumps it like any
     # other pin. The uv-lock hook runs the uv on PATH, which under `uv run` (as in CI) is this
     # one. Run this version locally so uv.lock comes out the same.
-    "uv==0.13.13",
+    "uv==0.13.15",
 ]
 # test-lint.yml's coverage report job combines the test jobs' data with this group alone.
 coverage = ["coverage==7.18.0"]
