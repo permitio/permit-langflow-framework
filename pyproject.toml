@@ -62,11 +62,11 @@ dev = [
     # coverage group too, at the same version, so the report job reads the data with the
     # coverage that wrote it.
     "coverage==7.18.0",
-    "prek==0.6.0",
+    "prek==0.6.1",
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
-    "ruff==0.17.6",
-    "ty==1.1.0",
+    "ruff==0.17.7",
+    "ty==1.4.0",
     "typos==1.53.0",
     # The uv version CI runs: every setup-uv step reads it from uv.lock (version-file), except
     # pypi-release.yml's, which pin their own version and checksum. Dependabot bumps it like any
