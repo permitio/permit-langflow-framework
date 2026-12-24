@@ -1,5 +1,11 @@
 # permit-langflow
 
+> [!IMPORTANT]
+> **This repository has moved to [permitio/integrations](https://github.com/permitio/integrations/tree/main/permit-langflow).** It is archived and gets no
+> more updates. The package is still called `permit-langflow`, and new versions are released from the
+> `permit-langflow` folder there. Open issues and pull requests in
+> [permitio/integrations](https://github.com/permitio/integrations).
+
 [Permit.io](https://www.permit.io) access control components for [Langflow](https://www.langflow.org):
 
 | Component         | What it does                                                                              | Permit call                                               |
